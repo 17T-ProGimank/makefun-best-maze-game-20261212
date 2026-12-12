@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LANTERNDEEP — Chart the Flooding Maze</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; min-height: 100%;
+    background: #06141c;
+    font-family: "Trebuchet MS", Verdana, sans-serif;
+    color: #eaf6f8;
+  }
+  main {
+    min-height: 100vh;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    gap: 0; padding: 0; box-sizing: border-box;
+  }
+  canvas {
+    width: min(1280px, 100vw, 160vh);
+    height: auto;
+    aspect-ratio: 1280 / 800;
+    border-radius: 14px;
+    box-shadow: 0 18px 60px rgba(0, 0, 0, 0.55);
+    background: #0a2230;
+    cursor: pointer;
+  }
+  p.hint { margin: 0; font-size: 14px; color: #93b8c4; text-align: center; }
+  .sr-only {
+    position: absolute; width: 1px; height: 1px;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+  }
+</style>
+</head>
+<body>
+<main>
+  <canvas id="game" width="1280" height="800" aria-label="LANTERNDEEP maze game canvas"></canvas>
+  <p class="hint sr-only">WASD / arrows move · Shift sprint · click a tile to auto-walk · F flare · C chalk · R recall rope · P pause · H help · M mute</p>
+  <div id="status" class="sr-only" role="status" aria-live="polite"></div>
+</main>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
