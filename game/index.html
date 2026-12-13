@@ -1,44 +1,36 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>LANTERNDEEP — Chart the Flooding Maze</title>
+<title>TOPIARY — The Sunlit Hedge Maze</title>
+<meta name="description" content="A bright daytime hedge-maze game: six sunlit gardens, blooms, brass keys, rose gates, fountains and wasps. Reach the golden Sun Gate before sunset.">
 <style>
   html, body {
     margin: 0; padding: 0; min-height: 100%;
-    background: #050e16;
-    font-family: "Trebuchet MS", Verdana, sans-serif;
-    color: #f4fbfc;
+    background: linear-gradient(180deg, #7ec8f7 0%, #bfe9ff 55%, #dff3d8 100%);
+    font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
   }
-  main {
-    min-height: 100vh;
-    display: flex; flex-direction: column;
-    align-items: center; justify-content: center;
-    gap: 0; padding: 0; box-sizing: border-box;
-  }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; }
   canvas {
-    width: min(1280px, 100vw, 160vh);
+    width: min(1280px, 100vw);
     height: auto;
     aspect-ratio: 1280 / 800;
+    display: block;
     border-radius: 14px;
-    box-shadow: 0 18px 60px rgba(0, 0, 0, 0.55);
-    background: #0a2230;
-    cursor: pointer;
+    box-shadow: 0 18px 50px rgba(15, 85, 39, 0.35);
+    background: #bfe9ff;
   }
-  p.hint { margin: 0; font-size: 14px; color: #a9cdd6; text-align: center; }
-  .sr-only {
-    position: absolute; width: 1px; height: 1px;
-    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+  p.hint {
+    margin: 10px 16px 14px; color: #17532a; font-size: 14px; text-align: center;
   }
+  p.hint b { color: #0f5527; }
 </style>
 </head>
 <body>
-<main>
-  <canvas id="game" width="1280" height="800" aria-label="LANTERNDEEP maze game canvas"></canvas>
-  <p class="hint sr-only">WASD / arrows move · Shift sprint · click a tile to auto-walk · Q echo ping · F flare · C chalk · R recall rope · P pause · H help · M mute</p>
-  <div id="status" class="sr-only" role="status" aria-live="polite"></div>
-</main>
+<canvas id="game" width="1280" height="800" aria-label="TOPIARY, the sunlit hedge maze game"></canvas>
+<p class="hint"><b>WASD / arrows</b> walk · <b>Shift</b> sprint · <b>B</b> bee-compass · <b>F</b> fountain flare ·
+<b>C</b> chalk · <b>R</b> recall · <b>click</b> a charted path to auto-walk · <b>H</b> help · <b>P</b> pause · <b>M</b> mute</p>
 <script type="module" src="./src/main.js"></script>
 </body>
 </html>
