@@ -7,9 +7,9 @@
 <style>
   html, body {
     margin: 0; padding: 0; min-height: 100%;
-    background: #06141c;
+    background: #050e16;
     font-family: "Trebuchet MS", Verdana, sans-serif;
-    color: #eaf6f8;
+    color: #f4fbfc;
   }
   main {
     min-height: 100vh;
@@ -26,7 +26,7 @@
     background: #0a2230;
     cursor: pointer;
   }
-  p.hint { margin: 0; font-size: 14px; color: #93b8c4; text-align: center; }
+  p.hint { margin: 0; font-size: 14px; color: #a9cdd6; text-align: center; }
   .sr-only {
     position: absolute; width: 1px; height: 1px;
     overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
@@ -36,7 +36,7 @@
 <body>
 <main>
   <canvas id="game" width="1280" height="800" aria-label="LANTERNDEEP maze game canvas"></canvas>
-  <p class="hint sr-only">WASD / arrows move · Shift sprint · click a tile to auto-walk · F flare · C chalk · R recall rope · P pause · H help · M mute</p>
+  <p class="hint sr-only">WASD / arrows move · Shift sprint · click a tile to auto-walk · Q echo ping · F flare · C chalk · R recall rope · P pause · H help · M mute</p>
   <div id="status" class="sr-only" role="status" aria-live="polite"></div>
 </main>
 <script type="module" src="./src/main.js"></script>
