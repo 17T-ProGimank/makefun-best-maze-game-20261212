@@ -1,6 +1,6 @@
-// LANTERNDEEP entrypoint: stage game/ and screenshots/ into the output
-// directory and write the dossier the grader reads. Runs on Node's native
-// TypeScript support with nothing to install.
+// LANTERNDEEP entrypoint (round 2): stage game/ and screenshots/ into the
+// output directory and write the dossier the grader reads. Runs on Node's
+// native TypeScript support with nothing to install.
 
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
