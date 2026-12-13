@@ -1,11 +1,13 @@
 // Boot and game loop: wires input, state, rendering and sound together,
 // runs the five-depth campaign, and freezes time deterministically in
 // screenshot mode (?shot=cover|play|deep|end&seed=N).
+// Round 2: Q (or clicking the ECHO card) fires the Echo Ping; all four
+// sidebar tool cards are clickable.
 
 import { DEPTHS, TUNING } from './config.js';
-import { createRun, stepPlayer, floodTick, oilTick, useFlare, useChalk, useRecall, closedGateSet, liveScore } from './state.js';
+import { createRun, stepPlayer, floodTick, oilTick, useEcho, useFlare, useChalk, useRecall, closedGateSet, liveScore, exitCompass } from './state.js';
 import { bfsPath, keyOf } from './maze.js';
-import { drawGame, tileAt } from './render.js';
+import { drawGame, tileAt, toolAt } from './render.js';
 import { createInput } from './input.js';
 import { ensureAudio, playCue, toggleMute, isMuted } from './sound.js';
 import { stageShot } from './shots.js';
@@ -33,8 +35,10 @@ let stepCooldown = 0;
 
 function announce() {
   if (statusEl) {
+    const comp = exitCompass(run);
     statusEl.textContent = 'Depth ' + (run.depthIndex + 1) + ' of 5, ' + run.depth.name
-      + '. ' + run.message + ' Score ' + liveScore(run) + '.';
+      + '. EXIT ' + comp.cells + ' cells ' + comp.bearing + '. ' + run.message
+      + ' Score ' + liveScore(run) + '.';
   }
 }
 
@@ -49,6 +53,15 @@ function startDepth(depthIndex, keepCampaign) {
 function drainEvents() {
   for (const name of run.events) playCue(name);
   run.events = [];
+}
+
+function useTool(name) {
+  if (name === 'echo') useEcho(run);
+  else if (name === 'flare') useFlare(run);
+  else if (name === 'chalk') useChalk(run);
+  else if (name === 'rope') useRecall(run);
+  drainEvents();
+  announce();
 }
 
 function onKey(code) {
@@ -101,11 +114,11 @@ function onKey(code) {
   if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(code)) {
     run.autoPath = [];
   }
-  if (code === 'KeyF') useFlare(run);
-  else if (code === 'KeyC') useChalk(run);
-  else if (code === 'KeyR') useRecall(run);
-  drainEvents();
-  announce();
+  if (code === 'KeyQ') useTool('echo');
+  else if (code === 'KeyF') useTool('flare');
+  else if (code === 'KeyC') useTool('chalk');
+  else if (code === 'KeyR') useTool('rope');
+  else { drainEvents(); announce(); }
 }
 
 function onClick(px, py) {
@@ -114,6 +127,9 @@ function onClick(px, py) {
   if (run.status === 'title') { startDepth(run.depthIndex, false); return; }
   if (run.status === 'clear' || run.status === 'complete' || run.status === 'over') { onKey('Enter'); return; }
   if (run.status !== 'playing') return;
+  // Sidebar tool cards first: Q ECHO / F FLARE / C CHALK / R ROPE.
+  const tool = toolAt(px, py);
+  if (tool) { useTool(tool); return; }
   const tile = tileAt(run, px, py);
   if (!tile) return;
   if (tile.x === run.player.x && tile.y === run.player.y) { run.autoPath = []; return; }
@@ -122,7 +138,7 @@ function onClick(px, py) {
     run.autoPath = path.slice(1);
     run.message = 'Route charted: ' + run.autoPath.length + ' steps. Any key cancels.';
   } else {
-    run.message = 'No charted route there — a wall or locked gate blocks the way.';
+    run.message = 'No charted route there — a wall or locked gate blocks the way. Q echo routes to EXIT.';
   }
   announce();
 }
@@ -182,7 +198,7 @@ function frame(now) {
     if (run.status === 'playing') {
       run.time += dt;
       floodTick(run, dt);
-      oilTick(run, dt);
+      oilTick(run, dt); // also fades the echo route after 4s
     } else if (run.status === 'clear' || run.status === 'complete' || run.status === 'over') {
       run.time += dt * 0.25; // particles settle behind the panel
     }

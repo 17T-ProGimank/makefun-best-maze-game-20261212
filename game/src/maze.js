@@ -4,6 +4,8 @@
 // on odd coordinates; the recursive backtracker carves corridors between
 // them, then "braiding" knocks through some dead-end walls so the maze has
 // loops — a locked gate can then block a shortcut without sealing the exit.
+// The same BFS powers the solution proof, auto-walk, wraith hunting, and
+// the Echo Ping route reveal.
 
 import { DEPTHS } from './config.js';
 import { makeRng } from './random.js';
@@ -40,7 +42,8 @@ export function bfsDistances(maze, sx, sy, blocked = null) {
   return dist;
 }
 
-// Shortest floor path from (sx,sy) to (tx,ty), inclusive, or null.
+// Shortest floor path from (sx,sy) to (tx,ty), inclusive, or null. Blocked
+// cells (closed gates) are never entered, except the target itself.
 export function bfsPath(maze, sx, sy, tx, ty, blocked = null) {
   if (!isFloor(maze, sx, sy) || !isFloor(maze, tx, ty)) return null;
   const prev = new Map([[keyOf(sx, sy), null]]);

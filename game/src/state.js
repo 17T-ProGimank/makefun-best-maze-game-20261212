@@ -1,5 +1,8 @@
 // Run state and rules: movement, flood, wraiths, tools, scoring.
 // Pure logic (no DOM) so node can simulate whole runs in the self-test.
+// Round 2 adds the Echo Ping (Q) and the exit compass: burn 6 oil to
+// reveal the shortest route to the EXIT for 4s (respecting locked gates)
+// and startle wraiths near that route back 2 cells; 5s cooldown, -25 score.
 
 import { DEPTHS, TUNING } from './config.js';
 import { generateMaze, bfsPath, bfsDistances, isFloor, keyOf, DIRS } from './maze.js';
@@ -24,11 +27,13 @@ export function createRun(depthIndex, seed, campaignScore = 0) {
     floodProgress: 0, flooded: new Set(),
     tools: { flare: TUNING.flareCharges, chalk: TUNING.chalkCharges, rope: TUNING.ropeCharges },
     toolsUsed: 0,
+    // Echo Ping state: glowing route + expiry/cooldown clocks (run.time).
+    echoPath: [], echoUntil: -1, echoReadyAt: 0, echoPings: 0,
     campaignScore,
     bonusScore: 0,
     autoPath: [],
     invuln: 0, stun: 0, shake: 0, flareGlow: 0,
-    message: 'Find the coral exit gate before the flood takes the halls.',
+    message: 'Find the coral EXIT before the flood. Lost? Press Q — Echo Ping hears the way out.',
     messageTime: 0,
     particles: [], floaters: [],
     events: [], // sound cues drained by main.js
@@ -88,6 +93,22 @@ export function burst(run, x, y, color, count = 14, speed = 2.2) {
   }
 }
 
+// --- Compass: bearing + walking distance to the EXIT, always live ---
+// Distance is the true BFS route length (locked gates respected), so the
+// compass never lies about a shortcut you cannot actually take.
+export function exitCompass(run) {
+  const p = run.player;
+  const exit = run.maze.exit;
+  const dx = exit.x - p.x;
+  const dy = exit.y - p.y;
+  const path = bfsPath(run.maze, p.x, p.y, exit.x, exit.y, closedGateSet(run));
+  const cells = path ? path.length - 1 : Math.abs(dx) + Math.abs(dy);
+  const dirs = ['E', 'SE', 'S', 'SW', 'W', 'NW', 'N', 'NE'];
+  const angle = Math.atan2(dy, dx); // screen coords: +y is south
+  const idx = ((Math.round(angle / (Math.PI / 4)) % 8) + 8) % 8;
+  return { dx, dy, cells, bearing: cells === 0 ? 'HERE' : dirs[idx], angle };
+}
+
 // One logical step. Returns true when the player actually moved.
 export function stepPlayer(run, dx, dy) {
   if (run.status !== 'playing' || run.stun > 0) return false;
@@ -103,7 +124,7 @@ export function stepPlayer(run, dx, dy) {
   if (gate) {
     if (run.keysHeld <= 0) {
       run.bump = 1; run.bumpDir = [dx, dy];
-      say(run, 'Locked brass gate. A key glints somewhere behind you — wrong turns cost oil, so chart first.');
+      say(run, 'Locked brass gate. A key glints somewhere behind you — Q echo will route you around it.');
       run.events.push('locked');
       return false;
     }
@@ -111,7 +132,7 @@ export function stepPlayer(run, dx, dy) {
     gate.open = true;
     run.bonusScore += TUNING.gateScore;
     say(run, 'The brass gate grinds open. Shortcut claimed +' + TUNING.gateScore);
-    burst(run, nx, ny, '#e8b64c', 18, 2.6);
+    burst(run, nx, ny, '#f2b83c', 18, 2.6);
     run.events.push('gate');
   }
   p.fx = p.x; p.fy = p.y;
@@ -121,7 +142,7 @@ export function stepPlayer(run, dx, dy) {
   if (run.trail.length > 400) run.trail.shift();
   revealAround(run, nx, ny, TUNING.revealRadius);
   run.events.push(run.flooded.has(keyOf(nx, ny)) ? 'splash' : 'step');
-  if (run.flooded.has(keyOf(nx, ny))) burst(run, nx, ny, '#3fc3e8', 8, 1.6);
+  if (run.flooded.has(keyOf(nx, ny))) burst(run, nx, ny, '#7fd4ff', 8, 1.6);
 
   // Pickups on the tile just entered.
   for (const shard of run.maze.shards) {
@@ -129,8 +150,8 @@ export function stepPlayer(run, dx, dy) {
       shard.taken = true;
       run.shardsTaken++;
       run.bonusScore += TUNING.shardScore;
-      floatText(run, nx, ny, '+' + TUNING.shardScore + ' shard', '#4de8e0');
-      burst(run, nx, ny, '#4de8e0', 16, 2.4);
+      floatText(run, nx, ny, '+' + TUNING.shardScore + ' shard', '#19e3d8');
+      burst(run, nx, ny, '#19e3d8', 16, 2.4);
       run.events.push('shard');
     }
   }
@@ -140,8 +161,8 @@ export function stepPlayer(run, dx, dy) {
       run.keysHeld++; run.keysTaken++;
       run.bonusScore += TUNING.keyScore;
       say(run, 'Brass key taken. It will open one locked gate.');
-      floatText(run, nx, ny, 'KEY +' + TUNING.keyScore, '#e8b64c');
-      burst(run, nx, ny, '#e8b64c', 16, 2.4);
+      floatText(run, nx, ny, 'KEY +' + TUNING.keyScore, '#f2b83c');
+      burst(run, nx, ny, '#f2b83c', 16, 2.4);
       run.events.push('key');
     }
   }
@@ -231,7 +252,7 @@ export function floodTick(run, dt) {
   const p = run.player;
   if (run.flooded.has(keyOf(p.x, p.y))) {
     run.oil -= TUNING.floodOilPerSec * dt;
-    if (run.rng.chance(dt * 6)) burst(run, p.x, p.y, '#3fc3e8', 3, 1.2);
+    if (run.rng.chance(dt * 6)) burst(run, p.x, p.y, '#7fd4ff', 3, 1.2);
   }
   if (run.floodProgress >= 1) gameOver(run, 'The flood filled the depth. The chart goes down with the ship.');
 }
@@ -244,6 +265,8 @@ export function oilTick(run, dt) {
   run.shake = Math.max(0, run.shake - dt * 2.4);
   run.bump = Math.max(0, run.bump - dt * 6);
   run.flareGlow = Math.max(0, run.flareGlow - dt * 0.7);
+  // Echo route fades once its 4 seconds are spent.
+  if (run.echoPath.length && run.time > run.echoUntil) run.echoPath = [];
   if (run.oil <= 0) {
     run.oil = 0;
     gameOver(run, 'Your lantern guttered out in the dark.');
@@ -251,6 +274,75 @@ export function oilTick(run, dt) {
 }
 
 // --- Tools: limited charges that change your route ---
+
+// Echo Ping: the keeper strikes the lantern bell and listens. Costs oil
+// (not a charge), so it is always available but never free: -6 oil,
+// -25 score, 5s cooldown. Reveals the true shortest route to the EXIT
+// (BFS, locked gates respected) as a glowing dotted trail for 4s, and
+// wraiths lurking within 3 cells of that route are startled back 2 cells.
+export function useEcho(run) {
+  if (run.status !== 'playing') return false;
+  if (run.time < run.echoReadyAt) {
+    say(run, 'Echo still ringing… ' + Math.ceil(run.echoReadyAt - run.time) + 's until the next ping.');
+    run.events.push('locked');
+    return false;
+  }
+  if (run.oil <= TUNING.echoOilCost) {
+    say(run, 'Not enough oil to ping — the lantern would die. Find a brazier.');
+    run.events.push('locked');
+    return false;
+  }
+  const p = run.player;
+  const blocked = closedGateSet(run);
+  const path = bfsPath(run.maze, p.x, p.y, run.maze.exit.x, run.maze.exit.y, blocked);
+  if (!path || path.length < 2) {
+    say(run, 'The echo comes back flat — no open route to the EXIT from here.');
+    run.events.push('locked');
+    return false;
+  }
+  run.oil -= TUNING.echoOilCost;
+  run.bonusScore = Math.max(0, run.bonusScore - TUNING.echoScoreCost);
+  run.toolsUsed++;
+  run.echoPings++;
+  run.echoPath = path;
+  run.echoUntil = run.time + TUNING.echoDuration;
+  run.echoReadyAt = run.time + TUNING.echoCooldown;
+  // Startle wraiths near the revealed route: push each 2 cells away from
+  // the nearest route cell (greedy BFS-distance climb, gates respected).
+  let startled = 0;
+  for (const w of run.wraiths) {
+    let near = Infinity;
+    for (const c of path) near = Math.min(near, Math.abs(c.x - w.x) + Math.abs(c.y - w.y));
+    if (near > TUNING.echoStartleRadius) continue;
+    const dist = bfsDistances(run.maze, p.x, p.y, blocked);
+    for (let step = 0; step < TUNING.echoStartleSteps; step++) {
+      let best = null;
+      let bestD = dist.get(keyOf(w.x, w.y)) ?? 0;
+      for (const [dx, dy] of DIRS) {
+        const nx = w.x + dx, ny = w.y + dy;
+        if (!isFloor(run.maze, nx, ny) || blocked.has(keyOf(nx, ny))) continue;
+        const d = dist.get(keyOf(nx, ny)) ?? 0;
+        if (d > bestD) { bestD = d; best = { x: nx, y: ny }; }
+      }
+      if (!best) break;
+      w.fx = w.x; w.fy = w.y; w.anim = 0;
+      w.x = best.x; w.y = best.y;
+    }
+    w.scared = Math.max(w.scared, 3);
+    startled++;
+    burst(run, w.x, w.y, '#ffe45e', 12, 2);
+  }
+  say(run, 'Echo ping! Route to EXIT lit for ' + TUNING.echoDuration + 's (' + (path.length - 1)
+    + ' cells, -' + TUNING.echoOilCost + ' oil)' + (startled ? ' — ' + startled + ' wraith' + (startled > 1 ? 's' : '') + ' startled back!' : '.'));
+  floatText(run, p.x, p.y, 'ECHO -' + TUNING.echoOilCost + ' OIL', '#ffe45e');
+  burst(run, p.x, p.y, '#ffe45e', 26, 3.2);
+  run.events.push('echo');
+  return true;
+}
+
+export function echoActive(run) {
+  return run.echoPath.length > 1 && run.time <= run.echoUntil;
+}
 
 export function useFlare(run) {
   if (run.status !== 'playing' || run.tools.flare <= 0) return false;
@@ -286,6 +378,7 @@ export function useRecall(run) {
   p.x = run.maze.start.x; p.y = run.maze.start.y;
   p.px = p.x; p.py = p.y; p.fx = p.x; p.fy = p.y; p.anim = 1; p.moving = false;
   run.autoPath = [];
+  run.echoPath = [];
   run.trail.push({ x: p.x, y: p.y });
   revealAround(run, p.x, p.y, TUNING.revealRadius);
   say(run, 'Recall rope hauls you to the entrance. -' + TUNING.recallScoreCost + ' score.');
@@ -322,7 +415,7 @@ export function finishDepth(run) {
   run.finalScore = scoreRun(run);
   run.rank = rankFor(run, run.finalScore);
   run.status = run.depthIndex >= DEPTHS.length - 1 ? 'complete' : 'clear';
-  burst(run, run.maze.exit.x, run.maze.exit.y, '#ff5d47', 40, 4);
+  burst(run, run.maze.exit.x, run.maze.exit.y, '#ff4b33', 40, 4);
   burst(run, run.player.x, run.player.y, '#ffd98a', 30, 3);
   run.events.push('win');
 }

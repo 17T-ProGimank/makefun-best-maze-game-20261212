@@ -1,5 +1,7 @@
 // Keyboard + mouse input. Held directions are tracked as a stack so the
-// most recently pressed key wins; clicks become auto-walk requests.
+// most recently pressed key wins; clicks become auto-walk requests (or
+// tool-card presses, which main.js routes before tile clicks).
+// Tool keys: Q echo ping, F flare, C chalk, R recall rope.
 
 const KEY_DIRS = {
   ArrowUp: [0, -1], KeyW: [0, -1],

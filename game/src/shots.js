@@ -1,9 +1,11 @@
 // Staged, deterministic screenshot states (?shot=cover|play|deep|end).
 // Each shot walks a believable route into the maze so the chart is partly
-// filled, the trail is visible, shards are partly gathered, the flood has
-// begun to rise, and a wraith is in frame — exactly what real play looks like.
+// filled, the amber trail is visible, shards are partly gathered, the flood
+// has begun to rise, and a wraith is in frame — exactly what real play
+// looks like. The play shot fires a real Echo Ping so its glowing route
+// to the EXIT snakes across the board, as it does in game.
 
-import { createRun, revealAround, floodTick, finishDepth, burst } from './state.js';
+import { createRun, revealAround, floodTick, finishDepth, burst, useEcho } from './state.js';
 import { bfsPath, keyOf } from './maze.js';
 import { TUNING } from './config.js';
 
@@ -92,9 +94,21 @@ export function stageShot(kind, seed) {
   });
   // Auto-walk route dotted toward the next stretch, as if just clicked.
   run.autoPath = solution.slice(stopAt + 1, stopAt + 9);
-  run.message = 'Wraith ahead on the route — flare it back, or take the brass shortcut. The flood is at '
+  run.message = 'Wraith ahead on the route — Q echo ping, or take the brass shortcut. The flood is at '
     + Math.round(stage.flood * 100) + '%.';
   burst(run, here.x, here.y, '#ffd98a', 10, 1.6);
+
+  if (kind === 'play') {
+    // Fire a genuine Echo Ping: glowing route to EXIT, wraith startled.
+    // Pre-pay its oil/score so the staged HUD numbers stay coherent.
+    run.autoPath = [];
+    run.oil = stage.oil + TUNING.echoOilCost;
+    run.bonusScore += TUNING.echoScoreCost;
+    run.echoReadyAt = 0;
+    useEcho(run);
+    // Freeze mid-ring: route lit, cooldown counting, floaters settled.
+    run.floaters = [];
+  }
 
   if (kind === 'end') {
     run.player.x = maze.exit.x; run.player.y = maze.exit.y;

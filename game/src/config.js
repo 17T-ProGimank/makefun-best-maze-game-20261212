@@ -1,4 +1,8 @@
-// LANTERNDEEP tuning: five flooded depths, palette, and scoring constants.
+// LANTERNDEEP tuning: five flooded depths, high-contrast palette, scoring.
+// Round 2 palette rule: corridors are ALWAYS bright (pale sand where the
+// lantern has been, clear mid-teal where it has not) and walls are near-
+// black navy with a pale rim, so wall vs corridor reads at a glance even
+// when the screenshot is shrunk to a thumbnail.
 
 export const VIEW = { width: 1280, height: 800 };
 
@@ -28,6 +32,14 @@ export const TUNING = {
   chalkCharges: 8,
   ropeCharges: 2,
   recallScoreCost: 250,
+  // Echo Ping (Q): burn oil to hear the way out. Reveals the shortest
+  // route to the EXIT for a few seconds and startles nearby wraiths back.
+  echoOilCost: 6,
+  echoScoreCost: 25,
+  echoDuration: 4,           // seconds the glowing route stays lit
+  echoCooldown: 5,           // seconds before the next ping
+  echoStartleRadius: 3,      // wraiths this close to the route recoil
+  echoStartleSteps: 2,       // cells a startled wraith is pushed back
   shardScore: 150,
   keyScore: 100,
   gateScore: 75,
@@ -35,26 +47,33 @@ export const TUNING = {
 };
 
 export const PALETTE = {
-  ink: '#06141c',
+  ink: '#050e16',
   deep: '#0a2230',
   panel: '#0d2b3a',
-  panelEdge: '#1d4a5e',
-  wallTop: '#3a7086',
-  wallFace: '#183646',
-  wallDark: '#122c3a',
-  floorA: '#21506a',
-  floorB: '#1c445c',
-  floorDim: '#122f42',
-  wallDim: '#16303f',
+  panelEdge: '#2a6a86',
+  // Walls: near-black navy, pale top rim.
+  wallFace: '#0b1c2c',
+  wallDim: '#081625',
+  wallRim: '#7fb6c9',
+  wallRimDim: '#4d8296',
+  // Corridors: pale cream/sand explored, clear mid-teal unexplored.
+  floorSeenA: '#f2e3ba',
+  floorSeenB: '#e9d5a3',
+  floorFogA: '#2e8a96',
+  floorFogB: '#277a88',
+  // Flooded corridors: vivid saturated blue, unmistakable.
+  water: '#0f6fe8',
+  waterFog: '#1a5fc0',
+  waterBright: '#7fd4ff',
+  trail: '#ff9d1c',
+  echo: '#ffe45e',
   amber: '#ffb84d',
   amberBright: '#ffd98a',
-  coral: '#ff5d47',
-  cyan: '#4de8e0',
-  brass: '#e8b64c',
-  water: '#1e7fa8',
-  waterBright: '#3fc3e8',
-  text: '#eaf6f8',
-  muted: '#93b8c4',
+  coral: '#ff4b33',
+  cyan: '#19e3d8',
+  brass: '#f2b83c',
+  text: '#f4fbfc',
+  muted: '#a9cdd6',
   good: '#7fe8a8',
   bad: '#ff7a66',
 };

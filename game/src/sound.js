@@ -1,5 +1,6 @@
 // Synthesized sound only — no audio files. A low drone for the flooded
-// stone, plus small cues for steps, shards, gates, wraiths and the exit.
+// stone, plus small cues for steps, shards, gates, wraiths, the echo
+// ping's returning bell, and the exit.
 
 let ctx = null;
 let master = null;
@@ -96,6 +97,13 @@ const CUES = {
   flare: () => { noiseBurst(0.5, 0.18, 1600); tone(300, 0.5, 'sine', 0.1, 1500); },
   chalk: () => noiseBurst(0.08, 0.08, 2600),
   recall: () => tone(900, 0.35, 'sine', 0.12, 240),
+  // Echo Ping: a struck bell, then its fainter return off the far gate.
+  echo: () => {
+    tone(1568, 0.7, 'sine', 0.18);
+    tone(2093, 0.5, 'sine', 0.08, null, 0.02);
+    tone(1568, 0.6, 'sine', 0.07, null, 0.34);
+    tone(1046, 0.8, 'sine', 0.05, null, 0.62);
+  },
   win: () => [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.42, 'triangle', 0.16, null, i * 0.11)),
   over: () => [392, 330, 262, 196].forEach((f, i) => tone(f, 0.5, 'sine', 0.14, null, i * 0.16)),
 };
