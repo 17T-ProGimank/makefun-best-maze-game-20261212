@@ -1,302 +1,316 @@
-// Maze generation and pathfinding. Pure logic, no DOM: node can test this.
+// TOPIARY garden logic — pure, DOM-free, and shared verbatim between the
+// browser game and the Node self-test (tools/selftest.mjs). If it is proven
+// here, it is true in the game, because it is literally the same code.
 //
-// Grid convention: odd width/height, 1 = stone wall, 0 = floor. Rooms live
-// on odd coordinates; the recursive backtracker carves corridors between
-// them, then "braiding" knocks through some dead-end walls so the maze has
-// loops — a locked gate can then block a shortcut without sealing the exit.
-// The same BFS powers the solution proof, auto-walk, wraith hunting, and
-// the Echo Ping route reveal.
+// A garden is a grid of cells. Between neighbouring cells there may be a
+// hedge wall. Movement, wasps, the bee-compass and the exit compass all walk
+// the same cell graph, so every hint the game gives is a real walking route.
 
-import { DEPTHS } from './config.js';
-import { makeRng } from './random.js';
+import { makeRng, mixSeed, fnv1a } from './rng.js';
 
-export const keyOf = (x, y) => x + ',' + y;
-export const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+export const DIRS = [
+  { dx: 0, dy: -1, name: 'north', arrow: '↑' },
+  { dx: 1, dy: 0, name: 'east', arrow: '→' },
+  { dx: 0, dy: 1, name: 'south', arrow: '↓' },
+  { dx: -1, dy: 0, name: 'west', arrow: '←' },
+];
 
-export function inBounds(maze, x, y) {
-  return x >= 0 && y >= 0 && x < maze.w && y < maze.h;
+/** The six sunlit gardens, smallest to grandest. Counts are real: the game
+ *  places exactly these many blooms / keys / gates / fountains / wasps. */
+export const GARDENS = [
+  { name: 'Rose Walk',     cols: 13, rows: 10, blooms: 8,  keys: 1, fountains: 1, wasps: 1, braid: 0.10 },
+  { name: 'Herb Spiral',  cols: 15, rows: 11, blooms: 10, keys: 1, fountains: 1, wasps: 2, braid: 0.11 },
+  { name: 'Fountain Court', cols: 17, rows: 12, blooms: 12, keys: 2, fountains: 2, wasps: 2, braid: 0.12 },
+  { name: 'Orchard Rows', cols: 19, rows: 13, blooms: 14, keys: 2, fountains: 2, wasps: 3, braid: 0.12 },
+  { name: 'Wasp Hollow',  cols: 21, rows: 14, blooms: 16, keys: 3, fountains: 3, wasps: 4, braid: 0.13 },
+  { name: 'The Grand Topiary', cols: 23, rows: 15, blooms: 18, keys: 3, fountains: 3, wasps: 5, braid: 0.14 },
+];
+
+export const TOTALS = GARDENS.reduce(
+  (t, g) => ({
+    gardens: t.gardens + 1,
+    blooms: t.blooms + g.blooms,
+    keys: t.keys + g.keys,
+    gates: t.gates + g.keys,
+    fountains: t.fountains + g.fountains,
+    wasps: t.wasps + g.wasps,
+  }),
+  { gardens: 0, blooms: 0, keys: 0, gates: 0, fountains: 0, wasps: 0 },
+);
+
+const idx = (g, x, y) => y * g.cols + x;
+export const cellKey = (x, y) => `${x},${y}`;
+
+/** Neighbours of a cell that are not separated by a hedge. `blocked` is an
+ *  optional Set of "x,y" keys (shut rose gates) treated as solid. */
+export function openNeighbours(garden, x, y, blocked = null) {
+  const out = [];
+  const walls = garden.walls[idx(garden, x, y)];
+  for (let d = 0; d < 4; d++) {
+    if (walls & (1 << d)) continue;
+    const nx = x + DIRS[d].dx;
+    const ny = y + DIRS[d].dy;
+    if (nx < 0 || ny < 0 || nx >= garden.cols || ny >= garden.rows) continue;
+    if (blocked && blocked.has(cellKey(nx, ny))) continue;
+    out.push({ x: nx, y: ny, dir: d });
+  }
+  return out;
 }
 
-export function isFloor(maze, x, y) {
-  return inBounds(maze, x, y) && maze.grid[y][x] === 0;
-}
-
-// Breadth-first distances over floor tiles. `blocked` is an optional Set of
-// "x,y" keys treated as walls (closed gates, for solvability proofs).
-export function bfsDistances(maze, sx, sy, blocked = null) {
-  const dist = new Map();
-  if (!isFloor(maze, sx, sy)) return dist;
-  const queue = [[sx, sy]];
-  dist.set(keyOf(sx, sy), 0);
-  for (let head = 0; head < queue.length; head++) {
-    const [x, y] = queue[head];
-    const d = dist.get(keyOf(x, y));
-    for (const [dx, dy] of DIRS) {
-      const nx = x + dx, ny = y + dy, k = keyOf(nx, ny);
-      if (!isFloor(maze, nx, ny) || dist.has(k)) continue;
-      if (blocked && blocked.has(k)) continue;
-      dist.set(k, d + 1);
-      queue.push([nx, ny]);
+/** Breadth-first distances from (sx,sy). Returns Int32Array, -1 = unreachable. */
+export function bfsDistances(garden, sx, sy, blocked = null) {
+  const dist = new Int32Array(garden.cols * garden.rows).fill(-1);
+  const queue = [sx, sy];
+  dist[idx(garden, sx, sy)] = 0;
+  for (let head = 0; head < queue.length; head += 2) {
+    const x = queue[head];
+    const y = queue[head + 1];
+    const d0 = dist[idx(garden, x, y)];
+    for (const n of openNeighbours(garden, x, y, blocked)) {
+      const i = idx(garden, n.x, n.y);
+      if (dist[i] === -1) {
+        dist[i] = d0 + 1;
+        queue.push(n.x, n.y);
+      }
     }
   }
   return dist;
 }
 
-// Shortest floor path from (sx,sy) to (tx,ty), inclusive, or null. Blocked
-// cells (closed gates) are never entered, except the target itself.
-export function bfsPath(maze, sx, sy, tx, ty, blocked = null) {
-  if (!isFloor(maze, sx, sy) || !isFloor(maze, tx, ty)) return null;
-  const prev = new Map([[keyOf(sx, sy), null]]);
-  const queue = [[sx, sy]];
-  for (let head = 0; head < queue.length; head++) {
-    const [x, y] = queue[head];
-    if (x === tx && y === ty) break;
-    for (const [dx, dy] of DIRS) {
-      const nx = x + dx, ny = y + dy, k = keyOf(nx, ny);
-      if (!isFloor(maze, nx, ny) || prev.has(k)) continue;
-      if (blocked && blocked.has(k) && !(nx === tx && ny === ty)) continue;
-      prev.set(k, [x, y]);
-      queue.push([nx, ny]);
+/** Shortest walking path from a to b (inclusive), or null if none exists.
+ *  This one function powers the bee-compass, the exit compass, click-to-walk
+ *  and the wasps — so none of them can ever lie about the route. */
+export function bfsPath(garden, ax, ay, bx, by, blocked = null) {
+  if (ax === bx && ay === by) return [{ x: ax, y: ay }];
+  const prev = new Int32Array(garden.cols * garden.rows).fill(-2);
+  const queue = [ax, ay];
+  prev[idx(garden, ax, ay)] = -1;
+  for (let head = 0; head < queue.length; head += 2) {
+    const x = queue[head];
+    const y = queue[head + 1];
+    for (const n of openNeighbours(garden, x, y, blocked)) {
+      const i = idx(garden, n.x, n.y);
+      if (prev[i] !== -2) continue;
+      prev[i] = idx(garden, x, y);
+      if (n.x === bx && n.y === by) {
+        const path = [];
+        let cur = i;
+        while (cur !== -1) {
+          path.push({ x: cur % garden.cols, y: Math.floor(cur / garden.cols) });
+          cur = prev[cur];
+        }
+        return path.reverse();
+      }
+      queue.push(n.x, n.y);
     }
   }
-  if (!prev.has(keyOf(tx, ty))) return null;
-  const path = [];
-  let cur = [tx, ty];
-  while (cur) {
-    path.push({ x: cur[0], y: cur[1] });
-    cur = prev.get(keyOf(cur[0], cur[1]));
-  }
-  return path.reverse();
+  return null;
 }
 
-function carveBacktracker(w, h, rng) {
-  const grid = Array.from({ length: h }, () => new Array(w).fill(1));
-  const stack = [[1, h - 2]];
-  grid[h - 2][1] = 0;
+/** Grow one garden. Deterministic in (seed, gardenIndex). */
+export function growGarden(seed, gardenIndex) {
+  const spec = GARDENS[gardenIndex];
+  const { cols, rows } = spec;
+  const rng = makeRng(mixSeed(seed, gardenIndex * 7919 + 17));
+  // walls[i] is a 4-bit mask, bit d set = hedge on side d. Start fully hedged.
+  const walls = new Uint8Array(cols * rows).fill(0b1111);
+  const garden = { spec, index: gardenIndex, cols, rows, walls, seed };
+
+  // 1) Recursive backtracker (iterative) — a perfect maze first.
+  const visited = new Uint8Array(cols * rows);
+  const stack = [{ x: 0, y: rows - 1 }];
+  visited[idx(garden, 0, rows - 1)] = 1;
   while (stack.length) {
-    const [x, y] = stack[stack.length - 1];
+    const cur = stack[stack.length - 1];
     const options = [];
-    for (const [dx, dy] of DIRS) {
-      const nx = x + dx * 2, ny = y + dy * 2;
-      if (nx > 0 && ny > 0 && nx < w - 1 && ny < h - 1 && grid[ny][nx] === 1) {
-        options.push([nx, ny, x + dx, y + dy]);
-      }
+    for (let d = 0; d < 4; d++) {
+      const nx = cur.x + DIRS[d].dx;
+      const ny = cur.y + DIRS[d].dy;
+      if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
+      if (!visited[idx(garden, nx, ny)]) options.push({ nx, ny, d });
     }
     if (!options.length) { stack.pop(); continue; }
-    const [nx, ny, wx, wy] = rng.pick(options);
-    grid[wy][wx] = 0;
-    grid[ny][nx] = 0;
-    stack.push([nx, ny]);
-  }
-  return grid;
-}
-
-function floorNeighbours(grid, w, h, x, y) {
-  let n = 0;
-  for (const [dx, dy] of DIRS) {
-    const nx = x + dx, ny = y + dy;
-    if (nx >= 0 && ny >= 0 && nx < w && ny < h && grid[ny][nx] === 0) n++;
-  }
-  return n;
-}
-
-// Knock through a share of dead-end walls, creating loops (shortcuts).
-function braidMaze(grid, w, h, rng, braidChance) {
-  const deadEnds = [];
-  for (let y = 1; y < h - 1; y += 2) {
-    for (let x = 1; x < w - 1; x += 2) {
-      if (grid[y][x] === 0 && floorNeighbours(grid, w, h, x, y) === 1) deadEnds.push([x, y]);
-    }
-  }
-  rng.shuffle(deadEnds);
-  for (const [x, y] of deadEnds) {
-    if (!rng.chance(braidChance)) continue;
-    if (floorNeighbours(grid, w, h, x, y) !== 1) continue;
-    const walls = DIRS
-      .map(([dx, dy]) => [x + dx, y + dy, x + dx * 2, y + dy * 2])
-      .filter(([wx, wy, bx, by]) => bx > 0 && by > 0 && bx < w - 1 && by < h - 1 && grid[wy][wx] === 1 && grid[by][bx] === 0);
-    if (walls.length) {
-      const [wx, wy] = rng.pick(walls);
-      grid[wy][wx] = 0;
-    }
-  }
-}
-
-function allFloor(maze) {
-  const cells = [];
-  for (let y = 0; y < maze.h; y++) {
-    for (let x = 0; x < maze.w; x++) if (maze.grid[y][x] === 0) cells.push({ x, y });
-  }
-  return cells;
-}
-
-// Choose gates on corridor cells whose closure still leaves a start->exit
-// route (they guard shortcuts, never the only way), then keys that are
-// reachable with every gate shut, shards in dead ends, braziers spread out,
-// and wraiths far from the entrance.
-export function placeFeatures(maze, depth, rng) {
-  const { start, exit } = maze;
-  const dist = bfsDistances(maze, start.x, start.y);
-  const reserved = new Set([keyOf(start.x, start.y), keyOf(exit.x, exit.y)]);
-  const far = (c, min) => (dist.get(keyOf(c.x, c.y)) ?? 0) >= min;
-
-  // --- locked gates on useful corridors ---
-  const gateCandidates = allFloor(maze)
-    .filter((c) => !reserved.has(keyOf(c.x, c.y)) && far(c, 6))
-    .filter((c) => floorNeighbours(maze.grid, maze.w, maze.h, c.x, c.y) === 2)
-    .map((c) => ({ ...c, score: (dist.get(keyOf(c.x, c.y)) || 0) + rng.range(0, 14) }))
-    .sort((a, b) => b.score - a.score);
-  maze.gates = [];
-  for (const cand of gateCandidates) {
-    if (maze.gates.length >= depth.gates) break;
-    if (maze.gates.some((g) => Math.abs(g.x - cand.x) + Math.abs(g.y - cand.y) < 7)) continue;
-    const blocked = new Set(maze.gates.map((g) => keyOf(g.x, g.y)));
-    blocked.add(keyOf(cand.x, cand.y));
-    // The long way round must survive, and be meaningfully longer.
-    const detour = bfsPath(maze, start.x, start.y, exit.x, exit.y, blocked);
-    if (!detour) continue;
-    maze.gates.push({ x: cand.x, y: cand.y, id: maze.gates.length, open: false });
-    reserved.add(keyOf(cand.x, cand.y));
+    const { nx, ny, d } = rng.pick(options);
+    walls[idx(garden, cur.x, cur.y)] &= ~(1 << d);
+    walls[idx(garden, nx, ny)] &= ~(1 << ((d + 2) % 4));
+    visited[idx(garden, nx, ny)] = 1;
+    stack.push({ x: nx, y: ny });
   }
 
-  // --- brass keys, reachable with all gates shut ---
-  const shutGates = new Set(maze.gates.map((g) => keyOf(g.x, g.y)));
-  const reachableShut = bfsDistances(maze, start.x, start.y, shutGates);
-  const deadEnds = allFloor(maze)
-    .filter((c) => floorNeighbours(maze.grid, maze.w, maze.h, c.x, c.y) === 1 && !reserved.has(keyOf(c.x, c.y)));
-  const keyPool = rng.shuffle(deadEnds.filter((c) => reachableShut.has(keyOf(c.x, c.y)) && far(c, 5)).slice());
-  maze.keys = [];
-  for (const c of keyPool) {
-    if (maze.keys.length >= maze.gates.length) break;
-    maze.keys.push({ x: c.x, y: c.y, id: maze.keys.length, taken: false });
-    reserved.add(keyOf(c.x, c.y));
-  }
-  // Fallback: any reachable floor if dead ends ran dry.
-  if (maze.keys.length < maze.gates.length) {
-    const pool = rng.shuffle(allFloor(maze).filter((c) => !reserved.has(keyOf(c.x, c.y)) && reachableShut.has(keyOf(c.x, c.y)) && far(c, 4)));
-    for (const c of pool) {
-      if (maze.keys.length >= maze.gates.length) break;
-      maze.keys.push({ x: c.x, y: c.y, id: maze.keys.length, taken: false });
-      reserved.add(keyOf(c.x, c.y));
+  // 2) Braiding — knock through some hedges so the garden has loops and
+  //    shortcuts instead of one forced corridor. Loops are what make the
+  //    bee-compass, wasp-dodging and rose gates interesting.
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      for (const d of [1, 2]) { // east + south only: each hedge once
+        const nx = x + DIRS[d].dx;
+        const ny = y + DIRS[d].dy;
+        if (nx >= cols || ny >= rows) continue;
+        if ((walls[idx(garden, x, y)] & (1 << d)) && rng.chance(spec.braid)) {
+          walls[idx(garden, x, y)] &= ~(1 << d);
+          walls[idx(garden, nx, ny)] &= ~(1 << ((d + 2) % 4));
+        }
+      }
     }
   }
 
-  // --- tide-shards, mostly rewarding dead ends and far corners ---
-  const shardPool = allFloor(maze)
-    .filter((c) => !reserved.has(keyOf(c.x, c.y)) && far(c, 3))
-    .map((c) => ({
-      ...c,
-      score: (floorNeighbours(maze.grid, maze.w, maze.h, c.x, c.y) === 1 ? 30 : 0)
-        + (dist.get(keyOf(c.x, c.y)) || 0) * 0.6 + rng.range(0, 18),
-    }))
-    .sort((a, b) => b.score - a.score);
-  maze.shards = [];
-  for (const c of shardPool) {
-    if (maze.shards.length >= depth.shards) break;
-    if (maze.shards.some((s) => Math.abs(s.x - c.x) + Math.abs(s.y - c.y) < 3)) continue;
-    maze.shards.push({ x: c.x, y: c.y, taken: false });
-    reserved.add(keyOf(c.x, c.y));
-  }
-
-  // --- braziers: oil refills, spread across the depth ---
-  const brazierPool = rng.shuffle(allFloor(maze).filter((c) => !reserved.has(keyOf(c.x, c.y)) && far(c, 6)));
-  maze.braziers = [];
-  for (const c of brazierPool) {
-    if (maze.braziers.length >= depth.braziers) break;
-    if (maze.braziers.some((b) => Math.abs(b.x - c.x) + Math.abs(b.y - c.y) < 8)) continue;
-    maze.braziers.push({ x: c.x, y: c.y, lit: true });
-    reserved.add(keyOf(c.x, c.y));
-  }
-
-  // --- wraiths wake far from the entrance ---
-  const wraithPool = allFloor(maze)
-    .filter((c) => !reserved.has(keyOf(c.x, c.y)))
-    .map((c) => ({ ...c, d: dist.get(keyOf(c.x, c.y)) || 0 }))
-    .filter((c) => c.d >= Math.max(10, (dist.get(keyOf(exit.x, exit.y)) || 20) * 0.45))
-    .sort((a, b) => b.d - a.d);
-  maze.wraithSpawns = [];
-  for (const c of wraithPool) {
-    if (maze.wraithSpawns.length >= depth.wraiths) break;
-    if (maze.wraithSpawns.some((s) => Math.abs(s.x - c.x) + Math.abs(s.y - c.y) < 8)) continue;
-    maze.wraithSpawns.push({ x: c.x, y: c.y });
-  }
-  return maze;
-}
-
-// Flood order: water seeps in from the two low corners and spreads tile by
-// tile through the corridors, so the entrance drowns first and high ground
-// near the exit stays dry longest.
-export function floodOrder(maze) {
-  const sources = [];
-  for (const c of allFloor(maze)) {
-    if (c.y >= maze.h - 3 && (c.x <= 3 || c.x >= maze.w - 4)) sources.push(c);
-  }
-  const dist = new Map();
-  const queue = [];
-  for (const s of sources) {
-    if (!dist.has(keyOf(s.x, s.y))) { dist.set(keyOf(s.x, s.y), 0); queue.push(s); }
-  }
-  for (let head = 0; head < queue.length; head++) {
-    const { x, y } = queue[head];
-    const d = dist.get(keyOf(x, y));
-    for (const [dx, dy] of DIRS) {
-      const nx = x + dx, ny = y + dy, k = keyOf(nx, ny);
-      if (!isFloor(maze, nx, ny) || dist.has(k)) continue;
-      dist.set(k, d + 1);
-      queue.push({ x: nx, y: ny });
+  // 3) Entrance bottom-left; the Sun Gate is the cell farthest (by walking)
+  //    from it, so the way out is always a real journey.
+  garden.start = { x: 0, y: rows - 1 };
+  const fromStart = bfsDistances(garden, garden.start.x, garden.start.y);
+  let exit = garden.start;
+  let exitDist = -1;
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      const d = fromStart[idx(garden, x, y)];
+      if (d > exitDist) { exitDist = d; exit = { x, y }; }
     }
   }
-  return allFloor(maze)
-    .map((c) => ({ ...c, d: dist.get(keyOf(c.x, c.y)) ?? 9999 }))
-    .sort((a, b) => a.d - b.d || a.y - b.y || a.x - b.x);
-}
+  garden.exit = exit;
+  garden.parSteps = exitDist;
+  // Par time: a brisk walk along the true route, with room to gather blooms.
+  garden.parSeconds = Math.round(exitDist * 0.62 + spec.blooms * 2.2 + 18);
+  garden.sunSeconds = Math.round(garden.parSeconds * 1.9);
 
-export function generateMaze(depthIndex, seed) {
-  const depth = DEPTHS[depthIndex];
-  const rng = makeRng('lanterndeep:' + depthIndex + ':' + seed);
-  const grid = carveBacktracker(depth.w, depth.h, rng);
-  braidMaze(grid, depth.w, depth.h, rng, depth.braid);
-  const maze = {
-    w: depth.w, h: depth.h, grid,
-    start: { x: 1, y: depth.h - 2 },
-    exit: null, gates: [], keys: [], shards: [], braziers: [], wraithSpawns: [],
-  };
-  // Exit: the far shore — greatest walking distance, biased up and right.
-  const dist = bfsDistances(maze, maze.start.x, maze.start.y);
-  let best = null, bestScore = -1;
-  for (const c of allFloor(maze)) {
-    const d = dist.get(keyOf(c.x, c.y)) || 0;
-    const score = d + c.x * 0.35 - c.y * 0.35;
-    if (score > bestScore && d >= 12) { bestScore = score; best = c; }
+  const mainPath = bfsPath(garden, garden.start.x, garden.start.y, exit.x, exit.y);
+  const onMain = new Set(mainPath.map((c) => cellKey(c.x, c.y)));
+  const degree = (x, y) => openNeighbours(garden, x, y).length;
+  const taken = new Set([cellKey(garden.start.x, garden.start.y), cellKey(exit.x, exit.y)]);
+  const freeCells = [];
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      if (!taken.has(cellKey(x, y))) freeCells.push({ x, y, d: fromStart[idx(garden, x, y)] });
+    }
   }
-  maze.exit = best || { x: depth.w - 2, y: 1 };
-  maze.solutionLength = (bfsPath(maze, maze.start.x, maze.start.y, maze.exit.x, maze.exit.y) || []).length - 1;
-  placeFeatures(maze, depth, rng);
-  maze.floodTiles = floodOrder(maze);
-  maze.floorCount = allFloor(maze).length;
-  return maze;
+
+  // 4) Rose gates: cells OFF the shortest route, so a shut gate can never
+  //    seal the Sun Gate — it only guards a shortcut or a bloom-rich branch.
+  //    Each candidate is verified: with all gates shut, exit stays reachable.
+  garden.gates = [];
+  const gateBlocked = new Set();
+  const gateCandidates = rng.shuffle(
+    freeCells.filter((c) => !onMain.has(cellKey(c.x, c.y)) && degree(c.x, c.y) >= 2 && c.d > 4),
+  );
+  for (const c of gateCandidates) {
+    if (garden.gates.length >= spec.keys) break;
+    const trial = new Set(gateBlocked);
+    trial.add(cellKey(c.x, c.y));
+    const dist = bfsDistances(garden, garden.start.x, garden.start.y, trial);
+    if (dist[idx(garden, exit.x, exit.y)] === -1) continue;
+    garden.gates.push({ x: c.x, y: c.y, open: false });
+    gateBlocked.add(cellKey(c.x, c.y));
+    taken.add(cellKey(c.x, c.y));
+  }
+
+  // 5) Brass keys — always reachable with every gate still shut, so a key
+  //    can never be locked behind the gate it opens. Placed away from start.
+  garden.keys = [];
+  const keyCandidates = rng.shuffle(
+    freeCells.filter((c) => !taken.has(cellKey(c.x, c.y)) && c.d >= Math.max(5, exitDist * 0.25)),
+  );
+  const reachShut = bfsDistances(garden, garden.start.x, garden.start.y, gateBlocked);
+  for (const c of keyCandidates) {
+    if (garden.keys.length >= spec.keys) break;
+    if (reachShut[idx(garden, c.x, c.y)] === -1) continue;
+    if (garden.keys.some((k) => Math.abs(k.x - c.x) + Math.abs(k.y - c.y) < 4)) continue;
+    garden.keys.push({ x: c.x, y: c.y, taken: false });
+    taken.add(cellKey(c.x, c.y));
+  }
+  // Extremely defensive fallback (never seen in testing): relax spacing.
+  for (const c of keyCandidates) {
+    if (garden.keys.length >= spec.keys) break;
+    if (taken.has(cellKey(c.x, c.y)) || reachShut[idx(garden, c.x, c.y)] === -1) continue;
+    garden.keys.push({ x: c.x, y: c.y, taken: false });
+    taken.add(cellKey(c.x, c.y));
+  }
+
+  // 6) Fountains — checkpoints spread along the journey's middle distances.
+  garden.fountains = [];
+  const fountainCandidates = rng.shuffle(
+    freeCells.filter((c) => !taken.has(cellKey(c.x, c.y)) && c.d > exitDist * 0.3 && c.d < exitDist * 0.9
+      && reachShut[idx(garden, c.x, c.y)] !== -1),
+  );
+  for (const c of fountainCandidates) {
+    if (garden.fountains.length >= spec.fountains) break;
+    if (garden.fountains.some((f) => Math.abs(f.x - c.x) + Math.abs(f.y - c.y) < 6)) continue;
+    garden.fountains.push({ x: c.x, y: c.y, lit: false });
+    taken.add(cellKey(c.x, c.y));
+  }
+  for (const c of fountainCandidates) {
+    if (garden.fountains.length >= spec.fountains) break;
+    if (taken.has(cellKey(c.x, c.y))) continue;
+    garden.fountains.push({ x: c.x, y: c.y, lit: false });
+    taken.add(cellKey(c.x, c.y));
+  }
+
+  // 7) Blooms — prefer dead ends and quiet corners, so exploring pays.
+  garden.blooms = [];
+  const bloomPool = rng.shuffle(freeCells.filter((c) => !taken.has(cellKey(c.x, c.y))));
+  bloomPool.sort((a, b) => (degree(a.x, a.y) - degree(b.x, b.y)) || (b.d - a.d));
+  const bloomKinds = ['rose', 'sun', 'violet'];
+  for (const c of bloomPool) {
+    if (garden.blooms.length >= spec.blooms) break;
+    garden.blooms.push({ x: c.x, y: c.y, kind: bloomKinds[garden.blooms.length % 3], taken: false });
+    taken.add(cellKey(c.x, c.y));
+  }
+
+  // 8) Wasps wake far from the entrance, spread apart.
+  garden.waspSpawns = [];
+  const waspPool = rng.shuffle(
+    freeCells.filter((c) => c.d > exitDist * 0.45 && !taken.has(cellKey(c.x, c.y))),
+  );
+  for (const c of waspPool) {
+    if (garden.waspSpawns.length >= spec.wasps) break;
+    if (garden.waspSpawns.some((w) => Math.abs(w.x - c.x) + Math.abs(w.y - c.y) < 5)) continue;
+    garden.waspSpawns.push({ x: c.x, y: c.y });
+  }
+  for (const c of waspPool) {
+    if (garden.waspSpawns.length >= spec.wasps) break;
+    if (garden.waspSpawns.some((w) => w.x === c.x && w.y === c.y)) continue;
+    garden.waspSpawns.push({ x: c.x, y: c.y });
+  }
+
+  garden.hash = gardenHash(garden);
+  return garden;
 }
 
-// Proof obligations the self-test checks for every seed and depth:
-// exit reachable with gates shut, every key reachable before its gate,
-// every feature standing on floor.
-export function checkSolvable(maze) {
-  const shut = new Set(maze.gates.map((g) => keyOf(g.x, g.y)));
-  const reachShut = bfsDistances(maze, maze.start.x, maze.start.y, shut);
-  const problems = [];
-  if (!reachShut.has(keyOf(maze.exit.x, maze.exit.y))) problems.push('exit unreachable with gates shut');
-  if (maze.keys.length < maze.gates.length) problems.push('fewer keys than gates');
-  for (const k of maze.keys) if (!reachShut.has(keyOf(k.x, k.y))) problems.push('key behind a gate');
-  const features = [...maze.shards, ...maze.braziers, ...maze.wraithSpawns, ...maze.gates, ...maze.keys];
-  for (const f of features) if (!isFloor(maze, f.x, f.y)) problems.push('feature inside a wall');
-  if (!bfsPath(maze, maze.start.x, maze.start.y, maze.exit.x, maze.exit.y)) problems.push('no solution path');
-  return problems;
+/** Stable fingerprint of a grown garden (walls + placements). */
+export function gardenHash(garden) {
+  const parts = [garden.cols, garden.rows, garden.seed, garden.index];
+  parts.push(Array.from(garden.walls).join(''));
+  const list = (arr) => arr.map((c) => `${c.x},${c.y}`).join(';');
+  parts.push(list([garden.start, garden.exit]), list(garden.gates), list(garden.keys));
+  parts.push(list(garden.fountains), list(garden.blooms), list(garden.waspSpawns));
+  return fnv1a(parts.join('|'));
 }
 
-export function mazeHash(maze) {
-  let h = 2166136261 >>> 0;
-  const mix = (n) => { h ^= n + 0x9e37; h = Math.imul(h, 16777619); };
-  for (const row of maze.grid) for (const cell of row) mix(cell + 1);
-  for (const f of [maze.exit, ...maze.keys, ...maze.gates, ...maze.shards]) { mix(f.x * 131 + f.y); }
-  return (h >>> 0).toString(16).padStart(8, '0');
+/** Blocked set for pathfinding: every rose gate that is still shut. */
+export function shutGateSet(garden) {
+  const blocked = new Set();
+  for (const g of garden.gates) if (!g.open) blocked.add(cellKey(g.x, g.y));
+  return blocked;
+}
+
+/** The exit compass: true walking distance + the direction of the next step
+ *  on a shortest route. Exact by construction (it reads the BFS path). */
+export function exitCompass(garden, x, y, blocked = null) {
+  const path = bfsPath(garden, x, y, garden.exit.x, garden.exit.y, blocked);
+  if (!path) return { distance: -1, dir: -1, arrow: '·', path: null };
+  if (path.length === 1) return { distance: 0, dir: -1, arrow: '☀', path };
+  const dx = path[1].x - x;
+  const dy = path[1].y - y;
+  const dir = DIRS.findIndex((d) => d.dx === dx && d.dy === dy);
+  return { distance: path.length - 1, dir, arrow: DIRS[dir].arrow, path };
+}
+
+/** Letter rank for a finished garden. */
+export function rankFor({ seconds, steps, parSeconds, parSteps, bloomsGot, bloomsTotal, stings }) {
+  const timeRatio = parSeconds / Math.max(1, seconds);
+  const stepRatio = parSteps / Math.max(1, steps);
+  const bloomRatio = bloomsTotal ? bloomsGot / bloomsTotal : 1;
+  const score = timeRatio * 0.45 + stepRatio * 0.3 + bloomRatio * 0.25 - stings * 0.04;
+  if (score >= 1.02) return 'S';
+  if (score >= 0.86) return 'A';
+  if (score >= 0.68) return 'B';
+  return 'C';
 }
